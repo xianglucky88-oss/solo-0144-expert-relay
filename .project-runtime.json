@@ -1,0 +1,52 @@
+{
+  "language": "Python 3.11.2",
+  "platform": "Linux",
+  "project_shape": "library",
+  "source_extensions": [
+    ".py"
+  ],
+  "testing": "deferred",
+  "build_command": "python3 -m compileall -q expertrelay examples",
+  "workflow_checks": [
+    {
+      "workflow_id": "ranking",
+      "command": "python3 -B -m examples.verify ranking"
+    },
+    {
+      "workflow_id": "capacity",
+      "command": "python3 -B -m examples.verify capacity"
+    },
+    {
+      "workflow_id": "weights",
+      "command": "python3 -B -m examples.verify weights"
+    },
+    {
+      "workflow_id": "packet",
+      "command": "python3 -B -m examples.verify packet"
+    },
+    {
+      "workflow_id": "traffic",
+      "command": "python3 -B -m examples.verify traffic"
+    },
+    {
+      "workflow_id": "worker",
+      "command": "python3 -B -m examples.verify worker"
+    },
+    {
+      "workflow_id": "receipts",
+      "command": "python3 -B -m examples.verify receipts"
+    },
+    {
+      "workflow_id": "fallback",
+      "command": "python3 -B -m examples.verify fallback"
+    },
+    {
+      "workflow_id": "binding",
+      "command": "python3 -B -m examples.verify binding"
+    },
+    {
+      "workflow_id": "sweep",
+      "command": "python3 -B -m examples.verify sweep"
+    }
+  ]
+}

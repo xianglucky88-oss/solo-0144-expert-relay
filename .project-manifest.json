@@ -1,0 +1,306 @@
+{
+  "name": "Expert Relay",
+  "project_shape": "library",
+  "modules": [
+    {
+      "id": "model",
+      "responsibility": "验证模型形状、批次快照和专家归属",
+      "paths": [
+        "expertrelay/model/affine.py",
+        "expertrelay/model/batch.py",
+        "expertrelay/model/expert.py",
+        "expertrelay/model/identity.py",
+        "expertrelay/model/scores.py",
+        "expertrelay/model/token.py",
+        "expertrelay/model/topology.py",
+        "expertrelay/model/vectors.py"
+      ]
+    },
+    {
+      "id": "ranking",
+      "responsibility": "确定可用专家和 token 的门控置信度",
+      "paths": [
+        "expertrelay/routing/eligibility.py",
+        "expertrelay/routing/ranking.py",
+        "expertrelay/routing/softmax.py",
+        "expertrelay/routing/choice.py"
+      ]
+    },
+    {
+      "id": "planning",
+      "responsibility": "计算席位并保留全部候选决策",
+      "paths": [
+        "expertrelay/routing/capacity.py",
+        "expertrelay/routing/policy.py",
+        "expertrelay/routing/admission.py",
+        "expertrelay/routing/decision.py",
+        "expertrelay/routing/planner.py",
+        "expertrelay/routing/plan.py"
+      ]
+    },
+    {
+      "id": "dispatch",
+      "responsibility": "由路由计划构建 rank 任务",
+      "paths": [
+        "expertrelay/dispatch/job.py",
+        "expertrelay/dispatch/packet.py",
+        "expertrelay/dispatch/packing.py"
+      ]
+    },
+    {
+      "id": "wire",
+      "responsibility": "编解码 rank 请求及回执并绑定请求身份",
+      "paths": [
+        "expertrelay/dispatch/wire.py",
+        "expertrelay/dispatch/exchange.py",
+        "expertrelay/dispatch/reply.py",
+        "expertrelay/canonical.py"
+      ]
+    },
+    {
+      "id": "execution",
+      "responsibility": "验证 worker 分组并运行专家计算",
+      "paths": [
+        "expertrelay/dispatch/grouping.py",
+        "expertrelay/dispatch/worker.py"
+      ]
+    },
+    {
+      "id": "reduction",
+      "responsibility": "核验与接收回执，按路由归并 token 结果",
+      "paths": [
+        "expertrelay/reduction/collection.py",
+        "expertrelay/reduction/validation.py",
+        "expertrelay/reduction/weights.py",
+        "expertrelay/reduction/mixture.py",
+        "expertrelay/reduction/output.py"
+      ]
+    },
+    {
+      "id": "diagnostics",
+      "responsibility": "从同一执行结果导出流量、负载与数值差异",
+      "paths": [
+        "expertrelay/diagnostics/load.py",
+        "expertrelay/diagnostics/traffic.py",
+        "expertrelay/diagnostics/difference.py",
+        "expertrelay/diagnostics/sweep.py"
+      ]
+    },
+    {
+      "id": "runtime",
+      "responsibility": "协调一次前向的各阶段与公开错误",
+      "paths": [
+        "expertrelay/__init__.py",
+        "expertrelay/session.py",
+        "expertrelay/forward.py",
+        "expertrelay/errors.py"
+      ]
+    }
+  ],
+  "workflows": [
+    {
+      "id": "ranking",
+      "name": "稀疏分数和稳定排名",
+      "entry": "Session",
+      "module_ids": [
+        "model",
+        "ranking",
+        "planning",
+        "runtime"
+      ],
+      "steps": [
+        "读取含同分、停用及缺分专家的 token 批次",
+        "过滤专家并按分数、名称生成已选位置"
+      ],
+      "success": "同分先匹配稳定名称，停用专家始终不可选",
+      "failure": "未知专家名在计划阶段被拒绝",
+      "verification": "python3 -B -m examples.verify ranking"
+    },
+    {
+      "id": "capacity",
+      "name": "专家席位竞争",
+      "entry": "forward",
+      "module_ids": [
+        "model",
+        "ranking",
+        "planning",
+        "dispatch",
+        "diagnostics",
+        "runtime"
+      ],
+      "steps": [
+        "计算带专家上限的席位",
+        "按置信度竞争并只派发赢得席位的任务",
+        "按专家导出席位和落选计数"
+      ],
+      "success": "250‰ 时六个候选位置只保留两份任务",
+      "failure": "高容量时仍执行 birch 的硬上限",
+      "verification": "python3 -B -m examples.verify capacity"
+    },
+    {
+      "id": "weights",
+      "name": "保留权重归并",
+      "entry": "forward",
+      "module_ids": [
+        "ranking",
+        "planning",
+        "execution",
+        "reduction",
+        "runtime"
+      ],
+      "steps": [
+        "收集同时有满额和截断的路由结果",
+        "以获席专家的 logit 重新归一化并合并向量"
+      ],
+      "success": "两路混合满足手算结果，单路幸存恢复满权重",
+      "failure": "落选专家贡献不参与加权",
+      "verification": "python3 -B -m examples.verify weights"
+    },
+    {
+      "id": "packet",
+      "name": "协议请求与回执往返",
+      "entry": "Session.packets / pack_request / unpack_reply",
+      "module_ids": [
+        "dispatch",
+        "wire",
+        "execution",
+        "reduction",
+        "runtime"
+      ],
+      "steps": [
+        "将 rank 任务编码为 JSON 字节并解码",
+        "执行并将回执再编码和解码",
+        "验收身份与输出"
+      ],
+      "success": "编解码往返字节稳定，输出与本地前向一致",
+      "failure": "截断请求报文被解码器拒绝",
+      "verification": "python3 -B -m examples.verify packet"
+    },
+    {
+      "id": "traffic",
+      "name": "按链路计量实际派发激活",
+      "entry": "forward",
+      "module_ids": [
+        "planning",
+        "dispatch",
+        "diagnostics",
+        "runtime"
+      ],
+      "steps": [
+        "派发有容量限制的工作",
+        "按源和目的 rank 累计激活宽度"
+      ],
+      "success": "本地和远端链路各 16 字节",
+      "failure": "零容量时链路清单为空",
+      "verification": "python3 -B -m examples.verify traffic"
+    },
+    {
+      "id": "worker",
+      "name": "按专家验证并执行 FFN",
+      "entry": "execute",
+      "module_ids": [
+        "model",
+        "dispatch",
+        "execution",
+        "wire"
+      ],
+      "steps": [
+        "校验目标 rank 上每项任务的专家归属",
+        "执行展开、ReLU 和投影"
+      ],
+      "success": "独立专家向量为 (4, 1) 和 (12, -4)",
+      "failure": "发到错误 rank 的任务被拒绝",
+      "verification": "python3 -B -m examples.verify worker"
+    },
+    {
+      "id": "receipts",
+      "name": "并发乱序回执和原子收集",
+      "entry": "Session.accept / Session.finish",
+      "module_ids": [
+        "dispatch",
+        "execution",
+        "reduction",
+        "runtime"
+      ],
+      "steps": [
+        "先尝试读取未齐回执的批次",
+        "提交部分回执后并发提交合法回执",
+        "聚合并保持原 token 顺序"
+      ],
+      "success": "两份合法回执收齐即完成，归并与同步前向相同",
+      "failure": "早读、部分、重复回执均拒绝，部分回执不改变等待清单",
+      "verification": "python3 -B -m examples.verify receipts"
+    },
+    {
+      "id": "fallback",
+      "name": "未执行 token 的残差回退",
+      "entry": "forward",
+      "module_ids": [
+        "model",
+        "ranking",
+        "planning",
+        "reduction",
+        "runtime"
+      ],
+      "steps": [
+        "以低容量执行同时包含无分数和落选的 token",
+        "为无输出贡献的 token 保留原输入"
+      ],
+      "success": "分别返回 no_seat 和 no_eligible_expert，并保留负零符号",
+      "failure": "空批产生空任务和空结果",
+      "verification": "python3 -B -m examples.verify fallback"
+    },
+    {
+      "id": "binding",
+      "name": "计划、模型和请求身份绑定",
+      "entry": "execute / Session.accept",
+      "module_ids": [
+        "model",
+        "planning",
+        "dispatch",
+        "wire",
+        "execution",
+        "reduction",
+        "runtime"
+      ],
+      "steps": [
+        "构造替换模型版本、批名和激活的请求或回执",
+        "在 worker 和收集器验证所属计算"
+      ],
+      "success": "拒绝三个交叉身份的产物，待回执集合保持",
+      "failure": "已派发批次只接收匹配请求指纹的回执",
+      "verification": "python3 -B -m examples.verify binding"
+    },
+    {
+      "id": "sweep",
+      "name": "容量和数值偏差扫查",
+      "entry": "capacity_sweep",
+      "module_ids": [
+        "planning",
+        "execution",
+        "reduction",
+        "diagnostics",
+        "runtime"
+      ],
+      "steps": [
+        "从同一批输入执行 0‰、250‰、1000‰ 三个预算",
+        "与指定基线比较逐 token 输出和专家集合"
+      ],
+      "success": "得到 0、16、48 字节的远端激活和相应输出偏差",
+      "failure": "基线预算重复时偏差为零且专家集合保持",
+      "verification": "python3 -B -m examples.verify sweep"
+    }
+  ],
+  "complexity": {
+    "mechanisms": [
+      "可复现的稀疏门控排名",
+      "基于整批的专家硬容量",
+      "路由决策与有效席位联合保留",
+      "目标 rank 路由和请求指纹",
+      "不可变模型与批计划",
+      "原子回执验证和并发收集",
+      "权重归一化和残差边界",
+      "可关联执行结果的通信和误差诊断"
+    ]
+  }
+}
