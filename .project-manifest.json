@@ -58,6 +58,21 @@
       ]
     },
     {
+      "id": "stream",
+      "responsibility": "以任意分块增量成帧连续字节流并支持本地溢出",
+      "paths": [
+        "expertrelay/dispatch/framing.py",
+        "expertrelay/dispatch/stream.py"
+      ]
+    },
+    {
+      "id": "archive",
+      "responsibility": "按请求指纹配对请求与回执并持久化交换归档",
+      "paths": [
+        "expertrelay/dispatch/ledger.py"
+      ]
+    },
+    {
       "id": "execution",
       "responsibility": "验证 worker 分组并运行专家计算",
       "paths": [
@@ -93,7 +108,10 @@
         "expertrelay/__init__.py",
         "expertrelay/session.py",
         "expertrelay/forward.py",
-        "expertrelay/errors.py"
+        "expertrelay/errors.py",
+        "expertrelay/dispatch/stream.py",
+        "expertrelay/dispatch/framing.py",
+        "expertrelay/dispatch/ledger.py"
       ]
     }
   ],
@@ -289,6 +307,44 @@
       "success": "得到 0、16、48 字节的远端激活和相应输出偏差",
       "failure": "基线预算重复时偏差为零且专家集合保持",
       "verification": "python3 -B -m examples.verify sweep"
+    },
+    {
+      "id": "stream",
+      "name": "连续字节流增量读取与本地溢出",
+      "entry": "WireStream.feed / inspect",
+      "module_ids": [
+        "stream",
+        "wire",
+        "dispatch",
+        "runtime"
+      ],
+      "steps": [
+        "把拼接报文按任意分块喂入并比对一次性读取结果",
+        "逐字节投喂以观察待确认条目增长，再以小内存预算溢出到本地目录",
+        "在不同分块点制造结构和 UTF-8 问题并核对绝对偏移"
+      ],
+      "success": "分块不改变报文、条目归属和字节区间，溢出报文可回读",
+      "failure": "截断报文与损坏字节以稳定的原始流偏移被拒绝",
+      "verification": "python3 -B -m examples.verify stream"
+    },
+    {
+      "id": "archive",
+      "name": "请求回执交换归档与幂等重送",
+      "entry": "ExchangeLedger.record",
+      "module_ids": [
+        "stream",
+        "archive",
+        "wire",
+        "runtime"
+      ],
+      "steps": [
+        "以乱序字节流分别记录请求与回执并处理一份重送",
+        "按请求指纹配对并落盘，再重新打开归档目录查询",
+        "只记录单侧交换以验证未确认痕迹可追溯"
+      ],
+      "success": "每个交换只有一条 confirmed 正式记录且重开后仍可解码",
+      "failure": "未确认交换保持等待状态，冲突重送被拒绝且保留原文",
+      "verification": "python3 -B -m examples.verify archive"
     }
   ],
   "complexity": {
@@ -300,7 +356,10 @@
       "不可变模型与批计划",
       "原子回执验证和并发收集",
       "权重归一化和残差边界",
-      "可关联执行结果的通信和误差诊断"
+      "可关联执行结果的通信和误差诊断",
+      "分块无关的增量字节流成帧与稳定偏移",
+      "超限报文的调用方本地目录溢出",
+      "请求回执指纹配对、幂等重送和原子交换归档"
     ]
   }
 }

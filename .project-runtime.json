@@ -47,6 +47,14 @@
     {
       "workflow_id": "sweep",
       "command": "python3 -B -m examples.verify sweep"
+    },
+    {
+      "workflow_id": "stream",
+      "command": "python3 -B -m examples.verify stream"
+    },
+    {
+      "workflow_id": "archive",
+      "command": "python3 -B -m examples.verify archive"
     }
   ]
 }

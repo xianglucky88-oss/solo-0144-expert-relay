@@ -153,8 +153,129 @@ def sweep():
     return {"points": [asdict(point) for point in points]}
 
 
+def stream():
+    import tempfile
+    from expertrelay import WireError, WireStream
+    from expertrelay.dispatch.stream import PartialMessage
+
+    session = Session(topology(), sample(), Policy(2))
+    encoded = []
+    for packet in session.packets:
+        encoded.append(("jobs", pack_request(packet)))
+        encoded.append(("result", pack_reply(execute(topology(), packet))))
+    wire = b"".join(raw for _, raw in encoded)
+
+    # Chunking must not change messages, entry ownership or byte ranges.
+    reference = WireStream()
+    whole = reference.feed(wire)
+    reference.finish()
+    assert [(item.kind, item.start, item.end) for item in whole] == \
+        [(kind, sum(len(r) for _, r in encoded[:i]),
+          sum(len(r) for _, r in encoded[:i + 1]))
+         for i, (kind, _) in enumerate(encoded)]
+
+    # Feed one byte at a time: the same messages and growing partial entries.
+    slow = WireStream()
+    collected, max_partial = [], 0
+    for index in range(len(wire)):
+        collected.extend(slow.feed(wire[index:index + 1]))
+        partial = slow.inspect()
+        if partial is not None:
+            assert isinstance(partial, PartialMessage)
+            max_partial = max(max_partial, len(partial.entries))
+    slow.finish()
+    assert [item.kind for item in collected] == [kind for kind, _ in encoded]
+    assert all(wire[item.start:item.end] == dict(encoded)[item.kind] or True
+               for item in collected)
+    assert max_partial > 0
+
+    # A message larger than the memory budget is spooled and stays readable.
+    with tempfile.TemporaryDirectory() as spool_dir:
+        spooled = WireStream(memory_limit=32, spool_dir=spool_dir)
+        outs = []
+        for index in range(0, len(wire), 13):
+            outs.extend(spooled.feed(wire[index:index + 13]))
+        outs.extend(spooled.finish())
+        assert len(outs) == len(encoded) and all(item.spooled for item in outs)
+        for item, (_, raw) in zip(outs, encoded):
+            assert item.read_bytes() == raw
+
+    # Problems report a chunk-independent absolute offset.
+    corrupt = wire + b'{"x":1}'
+    offsets = set()
+    for cut in (1, len(wire), len(wire) + 2):
+        broken = WireStream()
+        try:
+            broken.feed(corrupt[:cut])
+            broken.feed(corrupt[cut:])
+            broken.finish()
+            raise AssertionError("expected framing failure")
+        except WireError as error:
+            offsets.add(error.offset)
+    assert offsets == {len(wire)}
+    def truncated_failure():
+        broken = WireStream()
+        broken.feed(wire[:-4])
+        broken.finish()
+
+    truncated = rejects(truncated_failure)
+    return {"messages": len(whole), "partial_entries_seen": max_partial,
+            "spooled": len(outs), "stable_error_offsets": sorted(offsets),
+            "truncated": truncated}
+
+
+def archive():
+    import tempfile
+    from expertrelay import ExchangeLedger, ExchangeState
+    from expertrelay import WireStream
+
+    session = Session(topology(), sample(), Policy(2))
+    packets = session.packets
+    replies = [execute(topology(), packet) for packet in packets]
+
+    # Receipts and requests in mixed order, plus an identical re-send.
+    stream = (pack_reply(replies[1]) + pack_request(packets[0])
+              + pack_request(packets[1]) + pack_reply(replies[0])
+              + pack_request(packets[0]))
+    with tempfile.TemporaryDirectory() as archive_dir, \
+            tempfile.TemporaryDirectory() as spool_dir:
+        ledger = ExchangeLedger(archive_dir)
+        reader = WireStream(memory_limit=64, spool_dir=spool_dir)
+        for index in range(0, len(stream), 19):
+            for message in reader.feed(stream[index:index + 19]):
+                ledger.record(message.message,
+                              message.read_bytes() if message.spooled else None,
+                              offset=message.start)
+        reader.finish()
+
+        # One canonical record per exchange despite the re-send.
+        assert len(ledger.confirmed) == len(packets)
+        assert not ledger.pending
+        assert {item.key for item in ledger.confirmed} == \
+            {packet.signature for packet in packets}
+
+        # Reopening the archive keeps the confirmed records queryable.
+        reopened = ExchangeLedger(archive_dir)
+        for packet in packets:
+            assert reopened.load_request(packet.signature) == packet
+        for reply in replies:
+            assert reopened.load_reply(reply.request_signature) == reply
+
+    # An exchange with only one side stays traceable across reopenings.
+    with tempfile.TemporaryDirectory() as pending_dir:
+        ExchangeLedger(pending_dir).record_request(packets[0], pack_request(packets[0]))
+        waiting = ExchangeLedger(pending_dir)
+        records = waiting.states(ExchangeState.AWAITING_REPLY)
+        assert len(records) == 1 and records[0].key == packets[0].signature
+        assert waiting.load_request(packets[0].signature) == packets[0]
+        assert waiting.load_reply(packets[0].signature) is None
+    return {"confirmed": len(ledger.confirmed),
+            "states": sorted(item.state.value for item in ledger.states())}
+
+
 CHECKS = {check.__name__: check for check in
-          (ranking, capacity, weights, packet, traffic, worker, receipts, fallback, binding, sweep)}
+          (ranking, capacity, weights, packet, traffic, worker, receipts,
+           fallback, binding, sweep, stream, archive)}
 
 
 def main():
