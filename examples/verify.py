@@ -5,8 +5,10 @@ import json
 from math import copysign, exp, isclose
 
 from examples.scenario import sample, topology
-from expertrelay import (Batch, ContractError, IncompleteBatch, Policy, Session, Token,
-                         capacity_sweep, execute, forward)
+from expertrelay import (Affine, Batch, ContractError, Expert, IncompleteBatch, Policy,
+                         Session, Token, Topology, capacity_sweep, execute, forward)
+from expertrelay.backward import (BackwardSession, GradientCoordinator, GradientReceipt,
+                                   backward, pack_gradient, unpack_gradient)
 from expertrelay.dispatch.wire import pack_reply, pack_request, unpack_reply, unpack_request
 from expertrelay.reduction.collection import ReplyState
 from expertrelay.routing.plan import RouteState
@@ -153,8 +155,89 @@ def sweep():
     return {"points": [asdict(point) for point in points]}
 
 
+def gradients():
+    """Backward relay: per-token upstream grads -> input + expert parameter grads."""
+    topo = topology()
+    batch = sample()
+    policy = Policy(2)
+    ones = tuple((1.0, 1.0) for _ in batch.tokens)
+    result = backward(topo, batch, policy, ones)
+    rows = {row.token: row for row in result.tokens}
+    amber = result.expert("amber")
+    birch = result.expert("birch")
+    # beta keeps only the amber seat with unit renormalized weight; amber maps
+    # beta x=(1,2) through identity-expand/ReLU and diag(2,1)+(0,1)-project.
+    assert rows["beta"].input_gradient == (2.0, 1.0)
+    # The fully fallback token (only disabled cedar score) passes g through.
+    assert rows["静默"].state is RouteState.NO_ELIGIBLE_EXPERT
+    assert rows["静默"].input_gradient == (1.0, 1.0)
+    # amber is selected by beta, alpha and gamma -> batch-total gradients.
+    assert amber.selections == 3 and birch.selections == 2
+    assert all(isclose(a, b, rel_tol=0, abs_tol=1e-12)
+               for a, b in zip(amber.project_bias, (2.0, 2.0)))
+    assert tuple(sorted(expert.expert for expert in result.experts)) == ("amber", "birch")
+
+    # ReLU derivative at an exact zero pre-activation is the contracted zero.
+    kink = Topology("kink/1", (0,), (
+        Expert("zero", 0, Affine(((1, 0), (0, 1)), (0.0, 0.0)),
+               Affine(((1, 0), (0, 1)), (0.0, 0.0))),))
+    kink_batch = Batch("kink", (Token("t", 0, (0.0, 5.0), (("zero", 1.0),)),))
+    kink_result = backward(kink, kink_batch, Policy(1), ((2.0, 3.0),))
+    assert kink_result.token("t").input_gradient == (0.0, 3.0)
+    assert kink_result.expert("zero").expand_bias == (0.0, 3.0)
+    assert kink_result.expert("zero").expand_weights == ((0.0, 0.0), (0.0, 15.0))
+
+    # Session collection: early read, reversed concurrent receipts, duplicates.
+    session = BackwardSession(topo, batch, policy)
+    receipts = tuple(session.make_receipt(token.name, (1.0, 1.0)) for token in batch.tokens)
+    early = rejects(session.finish, IncompleteBatch)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(session.accept, reversed(receipts)))
+    assert session.state is ReplyState.COMPLETE
+    assert session.finish().input_gradients() == result.input_gradients()
+    duplicate = rejects(lambda: session.accept(receipts[0]))
+    payload = pack_gradient(receipts[1])
+    assert unpack_gradient(payload) == receipts[1] and pack_gradient(unpack_gradient(payload)) == payload
+    truncated = rejects(lambda: unpack_gradient(payload[:-2]))
+
+    # Coordinator keeps an old demo/1 batch and a new demo/2 batch apart even
+    # though token and expert names are reused; interleaved receipts route by key.
+    coordinator = GradientCoordinator()
+    old_session = coordinator.register(topo, batch, policy, key="old")
+    new_session = coordinator.register(topology("demo/2"), batch, policy, key="new")
+    coordinator.accept(old_session.make_receipt("beta", (1.0, 1.0)))
+    assert coordinator.pending("old") == ("alpha", "gamma", "静默")
+    coordinator.submit_many("new", {token.name: (1.0, 1.0) for token in batch.tokens})
+    assert coordinator.is_complete("new")
+    new_delivered = coordinator.finish("new")
+    assert new_delivered.input_gradients() == result.input_gradients()
+    pending_old = rejects(lambda: coordinator.finish("old"), IncompleteBatch)
+    for token in batch.tokens[1:]:
+        coordinator.submit("old", token.name, (1.0, 1.0))
+    old_delivered = coordinator.finish("old")
+    assert old_delivered.input_gradients() == result.input_gradients()
+    cross = rejects(lambda: coordinator.accept(GradientReceipt(
+        "old", new_session.plan.signature, new_session.plan.topology_signature,
+        "alpha", (1.0, 1.0))))
+    unknown = rejects(lambda: coordinator.accept(GradientReceipt(
+        "ghost", old_session.plan.signature, old_session.plan.topology_signature,
+        "alpha", (1.0, 1.0))))
+    return {
+        "beta_input_grad": list(rows["beta"].input_gradient),
+        "fallback_input_grad": list(rows["静默"].input_gradient),
+        "amber_selections": amber.selections,
+        "amber_project_bias": list(amber.project_bias),
+        "birch_selections": birch.selections,
+        "kink_expand_weights": [list(row) for row in kink_result.expert("zero").expand_weights],
+        "early": early, "duplicate": duplicate, "truncated": truncated,
+        "pending_old": pending_old, "cross_batch": cross, "unknown_batch": unknown,
+        "coordinator_keys": coordinator.keys(),
+    }
+
+
 CHECKS = {check.__name__: check for check in
-          (ranking, capacity, weights, packet, traffic, worker, receipts, fallback, binding, sweep)}
+          (ranking, capacity, weights, packet, traffic, worker, receipts, fallback, binding,
+           sweep, gradients)}
 
 
 def main():

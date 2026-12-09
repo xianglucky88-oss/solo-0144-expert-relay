@@ -32,3 +32,16 @@ class Expert:
     def run(self, values: Vector) -> Vector:
         activated = tuple(max(0.0, value) for value in self.expand.apply(values))
         return self.project.apply(activated)
+
+    def backward(self, values: Vector, grad_output: Vector):
+        """Analytic one-job backward through expand -> ReLU -> project.
+
+        Uses the contracted ReLU convention ``ReLU'(0) = 0`` and returns an
+        :class:`~expertrelay.backward.core.ExpertJobGradients` with the input
+        gradient and both layers' weight/bias gradients.  The batch engine in
+        :mod:`expertrelay.backward` multiplies the upstream by the fixed mixture
+        weight and aggregates these per-job gradients per expert.
+        """
+        from expertrelay.backward.core import expert_backward
+
+        return expert_backward(self, values, grad_output)

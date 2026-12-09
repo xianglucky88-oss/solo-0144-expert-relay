@@ -1,5 +1,16 @@
-"""Deterministic sparse mixture-of-experts forward execution."""
+"""Expert Relay: deterministic sparse MoE forward execution and backward relay."""
 
+from expertrelay.backward import *  # noqa: F401,F403
+from expertrelay.backward import __all__ as _backward_all
+from expertrelay.backward import (  # noqa: F401
+    BackwardResult,
+    BackwardSession,
+    ExpertGradients,
+    GradientCoordinator,
+    GradientReceipt,
+    TokenInputGradient,
+    backward,
+)
 from expertrelay.diagnostics.sweep import capacity_sweep
 from expertrelay.dispatch.worker import execute
 from expertrelay.errors import ContractError, IncompleteBatch
@@ -15,4 +26,5 @@ from expertrelay.session import Session
 __all__ = [
     "Affine", "Batch", "ContractError", "Expert", "ForwardResult", "IncompleteBatch",
     "Policy", "Session", "Token", "Topology", "capacity_sweep", "execute", "forward",
+    *(_backward_all),
 ]
