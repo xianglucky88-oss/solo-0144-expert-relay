@@ -13,13 +13,6 @@ python3 -B -m examples.verify
 python3 -B -m examples.verify capacity traffic receipts
 ```
 
-也可以用 Docker 在 Linux amd64 或 arm64 上构建和运行。
-
-```bash
-docker build -t expert-relay .
-docker run --rm --network none expert-relay
-```
-
 ## 库入口
 
 ```python
