@@ -11,7 +11,33 @@ python3 --version
 python3 -m compileall -q expertrelay examples
 python3 -B -m examples.verify
 python3 -B -m examples.verify capacity traffic receipts
+python3 -B -m examples.training_check
 ```
+
+## 随机门控的期望损失训练
+
+确定性 `forward` 只物化一次派发，训练器看不到一个词元改变门控概率后，整批席位竞争会怎样连锁变化。`expertrelay.training` 改为在“每个词元按门控概率独立抽一名合格专家”的模型下求**整批期望损失**，并给出逐词元的门控分数梯度：
+
+- 每个专家的席位占用是一条截断伯努利马尔可夫链，按当轮固定的席位优先顺序（默认沿用确定性派发的“置信度、词元名、位置”键）做精确动态规划，无需采样即可得到每个词元的被录取概率 `a[i, e]`。
+- 期望损失对词元求和：`p[i,e] · (a[i,e] · 录取价 + (1 − a[i,e]) · 落选价)`。落选按输入向量线性计价，录取价由调用方对专家输出做线性计价；无合格专家的词元恒按输入向量计价。
+- 反向沿占用链一次扫描，同时累计两条通道：词元自身在各结果间的质量转移，以及它提高抽中概率后对**更低优先级词元**的挤出效应。优先顺序本身视为冻结，不参与求导。最后经 softmax 雅可比链回原始门控分数，被硬掩码的专家列梯度恒为零。
+- `shard_expectation` 让多个工作端只交换标量价格、概率和落选成本，按全局词元顺序重建同一条占用链；集中处理与任意分片得到逐位一致的结果。
+
+```python
+from expertrelay.training import expected_loss, linear_prices, priority_order
+from expertrelay.training.gating import gate_table
+
+experts, probabilities = gate_table(batch, model)
+orders = priority_order(batch, probabilities, experts)
+pricing = linear_prices(experts, accepted_coefficients, drop_coefficients,
+                        tuple(token.hidden for token in batch.tokens))
+result = expected_loss(model, batch, pricing, capacities=capacities, orders=orders)
+result.loss                 # 整批期望损失
+result.accept_probabilities # 逐 (词元, 专家) 录取概率
+result.score_gradients      # 逐词元门控分数梯度
+```
+
+`python3 -B -m examples.training_check` 用小规模暴力枚举核对期望损失与录取概率，用中心有限差分核对解析梯度，并断言集中与分片结果逐位相等。
 
 ## 库入口
 

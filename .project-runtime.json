@@ -47,6 +47,14 @@
     {
       "workflow_id": "sweep",
       "command": "python3 -B -m examples.verify sweep"
+    },
+    {
+      "workflow_id": "training_expectation",
+      "command": "python3 -B -m examples.training_check"
+    },
+    {
+      "workflow_id": "training_crowding",
+      "command": "python3 -B -m examples.training_check crowding_is_visible_in_expected_loss sharding_is_bit_identical"
     }
   ]
 }
