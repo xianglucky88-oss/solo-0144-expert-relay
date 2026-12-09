@@ -87,6 +87,26 @@
       ]
     },
     {
+      "id": "sharding",
+      "responsibility": "按输入/输出坐标分片的两阶段专家执行、清单校验、回执收集与分片流量",
+      "paths": [
+        "expertrelay/shard/__init__.py",
+        "expertrelay/shard/slice.py",
+        "expertrelay/shard/manifest.py",
+        "expertrelay/shard/holdings.py",
+        "expertrelay/shard/nodes.py",
+        "expertrelay/shard/messages.py",
+        "expertrelay/shard/wire.py",
+        "expertrelay/shard/packing.py",
+        "expertrelay/shard/worker.py",
+        "expertrelay/shard/collection.py",
+        "expertrelay/shard/reduce.py",
+        "expertrelay/shard/traffic.py",
+        "expertrelay/shard/session.py",
+        "expertrelay/shard/forward.py"
+      ]
+    },
+    {
       "id": "runtime",
       "responsibility": "协调一次前向的各阶段与公开错误",
       "paths": [
@@ -289,6 +309,94 @@
       "success": "得到 0、16、48 字节的远端激活和相应输出偏差",
       "failure": "基线预算重复时偏差为零且专家集合保持",
       "verification": "python3 -B -m examples.verify sweep"
+    },
+    {
+      "id": "shard_output",
+      "name": "分片部署与完整权重输出一致",
+      "entry": "sharded_forward",
+      "module_ids": [
+        "model",
+        "routing",
+        "planning",
+        "sharding",
+        "reduction",
+        "runtime"
+      ],
+      "steps": [
+        "第一层按输入坐标、第二层按输出坐标拆分专家权重",
+        "在同一批输入、路由条件和模型版本下比较分片与完整权重批次输出"
+      ],
+      "success": "全分片和坐标拆分部署的 token 输出、状态和混合权重与完整权重逐位一致",
+      "failure": "容量受限时沿用同一路由计划与残差回退语义",
+      "verification": "python3 -B -m examples.verify shard_output"
+    },
+    {
+      "id": "shard_manifest",
+      "name": "分片部署清单可用性校验",
+      "entry": "ShardSession / validate_deployment",
+      "module_ids": [
+        "model",
+        "sharding",
+        "runtime"
+      ],
+      "steps": [
+        "校验节点、坐标范围和模型版本",
+        "拒绝覆盖不全、坐标重叠、版本混用和未知节点"
+      ],
+      "success": "合法清单在接收推理前构建出节点目录",
+      "failure": "六类非法清单在推理前明确报为不可用",
+      "verification": "python3 -B -m examples.verify shard_manifest"
+    },
+    {
+      "id": "shard_receipts",
+      "name": "两阶段分片回执的乱序与身份收集",
+      "entry": "ShardSession.accept / finish",
+      "module_ids": [
+        "sharding",
+        "reduction",
+        "runtime"
+      ],
+      "steps": [
+        "乱序提交两阶段分片回执并在阶段间推进",
+        "拒绝旧阶段、跨批次、部分和重复回执"
+      ],
+      "success": "所需分片全部齐备后才交付，归并与完整权重前向相同",
+      "failure": "非法回执不改变等待清单，批次无法提前完成",
+      "verification": "python3 -B -m examples.verify shard_receipts"
+    },
+    {
+      "id": "shard_traffic",
+      "name": "按阶段和节点计量分片数值载荷",
+      "entry": "sharded_forward",
+      "module_ids": [
+        "sharding",
+        "diagnostics",
+        "runtime"
+      ],
+      "steps": [
+        "分别统计两阶段请求和回执的浮点载荷字节",
+        "按源和目的节点及方向汇总"
+      ],
+      "success": "字节数为 8 的倍数且与任务宽度手算一致",
+      "failure": "零容量时分片链路清单为空",
+      "verification": "python3 -B -m examples.verify shard_traffic"
+    },
+    {
+      "id": "shard_worker",
+      "name": "节点只执行自己持有的坐标分片",
+      "entry": "shard_execute",
+      "module_ids": [
+        "model",
+        "sharding",
+        "wire"
+      ],
+      "steps": [
+        "按节点持有的切片运行两阶段计算",
+        "拒绝发往错误节点或版本不符的分片任务"
+      ],
+      "success": "合法分片请求产出绑定请求签名的回执并稳定编解码",
+      "failure": "错向分片和篡改版本的任务在节点上被拒绝",
+      "verification": "python3 -B -m examples.verify shard_worker"
     }
   ],
   "complexity": {
@@ -300,7 +408,12 @@
       "不可变模型与批计划",
       "原子回执验证和并发收集",
       "权重归一化和残差边界",
-      "可关联执行结果的通信和误差诊断"
+      "可关联执行结果的通信和误差诊断",
+      "输入坐标与输出坐标两阶段权重分片",
+      "分片清单的覆盖、重叠和版本一致性校验",
+      "原始乘积回传统一归并的按位一致数值",
+      "两阶段乱序分片回执的身份绑定与齐备交付",
+      "按阶段、方向和节点对计量的分片载荷字节"
     ]
   }
 }

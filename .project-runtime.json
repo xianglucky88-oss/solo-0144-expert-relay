@@ -47,6 +47,26 @@
     {
       "workflow_id": "sweep",
       "command": "python3 -B -m examples.verify sweep"
+    },
+    {
+      "workflow_id": "shard_output",
+      "command": "python3 -B -m examples.verify shard_output"
+    },
+    {
+      "workflow_id": "shard_manifest",
+      "command": "python3 -B -m examples.verify shard_manifest"
+    },
+    {
+      "workflow_id": "shard_receipts",
+      "command": "python3 -B -m examples.verify shard_receipts"
+    },
+    {
+      "workflow_id": "shard_traffic",
+      "command": "python3 -B -m examples.verify shard_traffic"
+    },
+    {
+      "workflow_id": "shard_worker",
+      "command": "python3 -B -m examples.verify shard_worker"
     }
   ]
 }
